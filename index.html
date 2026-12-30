@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Local Tube">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icon.svg">
+<title>Local Tube</title>
+<style>
+  :root { --accent: #22d3ee; --bg: #0f0f0f; --card: #181818; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px 14px 96px; background: var(--bg); color: #f1f1f1; font-family: -apple-system, system-ui, sans-serif; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+  .brand { display: flex; align-items: center; gap: 9px; }
+  .brand img { width: 32px; height: 32px; border-radius: 8px; }
+  h1 { margin: 0; font-size: 17px; }
+  .btn { background: #272727; color: #f1f1f1; border: 0; border-radius: 8px; padding: 7px 11px; font-size: 12px; cursor: pointer; font-weight: 600; }
+  .btn.accent { background: var(--accent); color: #0b1120; }
+  .panel { display: none; background: #161b26; border: 1px solid #263042; border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+  .panel.open { display: block; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; align-items: center; }
+  input { background: #0f172a; border: 1px solid #334155; color: #f1f1f1; border-radius: 8px; padding: 7px 10px; font-size: 12px; }
+  .pills { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 10px; }
+  .pill { background: #272727; color: #f1f1f1; border: 0; border-radius: 8px; padding: 6px 11px; font-size: 12px; white-space: nowrap; cursor: pointer; }
+  .pill.active { background: var(--accent); color: #0b1120; font-weight: 700; }
+  .note { font-size: 12px; color: #94a3b8; margin-bottom: 12px; }
+  .player { background: #161b26; border: 1px solid #263042; border-radius: 12px; overflow: hidden; margin-bottom: 16px; max-width: 960px; }
+  .player.min { position: fixed; right: 12px; bottom: 12px; width: 250px; z-index: 999; margin: 0; box-shadow: 0 12px 30px rgba(0,0,0,.75); }
+  .player.min .pmeta { display: none; }
+  .pbar { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; background: #111827; font-size: 11px; color: #cbd5e1; }
+  .pbar button { background: #272727; color: #fff; border: 0; border-radius: 6px; width: 28px; height: 24px; font-weight: 700; cursor: pointer; margin-left: 4px; }
+  .fw { width: 100%; aspect-ratio: 16 / 9; background: #000; }
+  .fw iframe { width: 100%; height: 100%; border: 0; display: block; }
+  .pmeta { padding: 11px 12px; }
+  .ptitle { font-size: 15px; font-weight: 700; margin-bottom: 3px; }
+  .psub { font-size: 12px; color: #94a3b8; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+  .card { background: var(--card); border-radius: 12px; overflow: hidden; cursor: pointer; }
+  .tb { width: 100%; aspect-ratio: 16 / 9; background: #222; overflow: hidden; }
+  .tb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .meta { padding: 9px 10px; }
+  .meta small { display: block; color: var(--accent); font-size: 11px; margin-bottom: 3px; }
+  .meta b { display: block; font-size: 13px; line-height: 1.3; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="brand">
+      <img src="./icon.svg" alt="">
+      <h1 id="appHeading">hi welcome to local tube</h1>
+    </div>
+    <div style="display:flex;gap:6px">
+      <button class="btn" type="button" onclick="toggleSettings()">Customize</button>
+      <button class="btn accent" type="button" onclick="loadAll()">Refresh</button>
+    </div>
+  </div>
+
+  <div id="settings" class="panel">
+    <div class="row">
+      <input id="titleInput" placeholder="Your app title" style="flex:1">
+      <input id="colorInput" type="color" value="#22d3ee" title="Accent color">
+      <button class="btn accent" type="button" onclick="saveTheme()">Save Look</button>
+    </div>
+    <div class="row">
+      <input id="newName" placeholder="Channel name" style="width:130px">
+      <input id="newId" placeholder="Channel ID (UC...)" style="flex:1">
+      <button class="btn" type="button" onclick="addChannel()">+ Channel</button>
+    </div>
+    <div id="chanList" class="row" style="margin-bottom:0"></div>
+  </div>
+
+  <div id="pills" class="pills"></div>
+  <div id="note" class="note">Loading feeds...</div>
+  <div id="playerHost"></div>
+  <div id="grid" class="grid"></div>
+
+<script>
+const SL = String.fromCharCode(47);
+const QM = String.fromCharCode(63);
+const EQ = String.fromCharCode(61);
+const AM = String.fromCharCode(38);
+
+const FEED_BASE = "https:" + SL + SL + ["www", "youtube", "com"].join(".") + SL + "feeds" + SL + "videos.xml" + QM + "channel_id" + EQ;
+const EMBED_BASE = "https:" + SL + SL + ["www", "youtube-nocookie", "com"].join(".") + SL + "embed" + SL;
+const THUMB_BASE = "https:" + SL + SL + ["i", "ytimg", "com"].join(".") + SL + "vi" + SL;
+const RSS2JSON = "https:" + SL + SL + ["api", "rss2json", "com"].join(".") + SL + "v1" + SL + "api.json" + QM + "rss_url" + EQ;
+const ALLORIGINS = "https:" + SL + SL + ["api", "allorigins", "win"].join(".") + SL + "raw" + QM + "url" + EQ;
+
+const DEFAULT_CHANNELS = [
+  ["Techquickie", "UC0vBXGSyV14uvJ4hECDOl0Q"],
+  ["Linus Tech Tips", "UCXuqSBlHAE6Xw-yeJA0Tunw"],
+  ["TechLinked", "UCeeFfhMcJa1kjtfZAGskOCA"],
+  ["ShortCircuit", "UCdBK94H6oZT2Q7l0-b0xmMg"]
+];
+
+let prefs = { title: "hi welcome to local tube", accent: "#22d3ee" };
+try { Object.assign(prefs, JSON.parse(localStorage.getItem("mytube_prefs") || "{}")); } catch (_) {}
+
+let channels = DEFAULT_CHANNELS.slice();
+try {
+  const saved = JSON.parse(localStorage.getItem("mytube_channels") || "null");
+  if (Array.isArray(saved) && saved.length) channels = saved;
+} catch (_) {}
+
+let items = [];
+try {
+  const cached = JSON.parse(localStorage.getItem("mytube_cache") || "null");
+  if (Array.isArray(cached)) items = cached;
+} catch (_) {}
+
+let active = "All";
+
+function esc(s) {
+  return String(s || "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+}
+
+function applyTheme() {
+  document.documentElement.style.setProperty("--accent", prefs.accent);
+  document.getElementById("appHeading").textContent = prefs.title;
+  document.title = prefs.title;
+  document.getElementById("titleInput").value = prefs.title;
+  document.getElementById("colorInput").value = prefs.accent;
+}
+
+function saveTheme() {
+  prefs.title = document.getElementById("titleInput").value.trim() || "Local Tube";
+  prefs.accent = document.getElementById("colorInput").value || "#22d3ee";
+  try { localStorage.setItem("mytube_prefs", JSON.stringify(prefs)); } catch (_) {}
+  applyTheme();
+}
+
+function toggleSettings() {
+  document.getElementById("settings").classList.toggle("open");
+  renderChanEditor();
+}
+
+function renderChanEditor() {
+  document.getElementById("chanList").innerHTML = channels.map(([name], i) =>
+    `<button class="btn" type="button" onclick="removeChan(${i})">${esc(name)} &times;</button>`
+  ).join("");
+}
+
+function addChannel() {
+  const name = document.getElementById("newName").value.trim();
+  const id = document.getElementById("newId").value.trim();
+  if (!name || !id) return;
+  channels.push([name, id]);
+  try { localStorage.setItem("mytube_channels", JSON.stringify(channels)); } catch (_) {}
+  document.getElementById("newName").value = "";
+  document.getElementById("newId").value = "";
+  renderPills();
+  renderChanEditor();
+  loadAll();
+}
+
+function removeChan(i) {
+  channels.splice(i, 1);
+  try { localStorage.setItem("mytube_channels", JSON.stringify(channels)); } catch (_) {}
+  renderPills();
+  renderChanEditor();
+  loadAll();
+}
+
+function renderPills() {
+  const names = ["All", ...channels.map(c => c[0])];
+  document.getElementById("pills").innerHTML = names.map(n =>
+    `<button class="pill${n === active ? " active" : ""}" onclick='active=${JSON.stringify(n)};renderPills();renderGrid()'>${esc(n)}</button>`
+  ).join("");
+}
+
+function play(i) {
+  const it = items[i];
+  if (!it) return;
+  const src = EMBED_BASE + encodeURIComponent(it.vid) + QM + "autoplay" + EQ + "1" + AM + "playsinline" + EQ + "1";
+  document.getElementById("playerHost").innerHTML = `
+    <div id="ps" class="player">
+      <div class="pbar">
+        <span>${esc(it.chan)} · ${esc(it.pub)}</span>
+        <div>
+          <button type="button" onclick="document.getElementById('ps').classList.toggle('min')">&#8212;</button>
+          <button type="button" onclick="document.getElementById('playerHost').innerHTML=''">&#10005;</button>
+        </div>
+      </div>
+      <div class="fw"><iframe src="${src}" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
+      <div class="pmeta"><div class="ptitle">${esc(it.title)}</div><div class="psub">${esc(it.chan)} · Published ${esc(it.pub)}</div></div>
+    </div>`;
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function renderGrid() {
+  const rows = items.map((it, i) => ({ it, i })).filter(x => active === "All" || x.it.chan === active);
+  document.getElementById("grid").innerHTML = rows.map(({ it, i }) => `
+    <div class="card" onclick="play(${i})">
+      <div class="tb"><img src="${esc(it.thumb)}" loading="lazy" alt=""></div>
+      <div class="meta"><small>${esc(it.chan)} · ${esc(it.pub)}</small><b>${esc(it.title)}</b></div>
+    </div>`).join("");
+}
+
+async function fetchOne(chan, cid) {
+  const feedUrl = cid.startsWith("http") ? cid : (FEED_BASE + cid);
+  try {
+    const r = await fetch(RSS2JSON + encodeURIComponent(feedUrl));
+    if (r.ok) {
+      const d = await r.json();
+      const out = (d.items || []).slice(0, 10).map(x => {
+        const m = String(x.link || "").match(/[?&]v=([A-Za-z0-9_-]{11})/);
+        return m ? { chan, vid: m[1], title: x.title || "Untitled", pub: String(x.pubDate || "").slice(0, 10), thumb: THUMB_BASE + m[1] + SL + "hqdefault.jpg" } : null;
+      }).filter(Boolean);
+      if (out.length) return out;
+    }
+  } catch (_) {}
+  try {
+    const r = await fetch(ALLORIGINS + encodeURIComponent(feedUrl));
+    if (r.ok) {
+      const xml = new DOMParser().parseFromString(await r.text(), "text/xml");
+      return Array.from(xml.getElementsByTagName("entry")).slice(0, 10).map(el => {
+        const vEl = el.getElementsByTagName("yt:videoId")[0] || el.getElementsByTagName("videoId")[0];
+        const tEl = el.getElementsByTagName("title")[0];
+        const pEl = el.getElementsByTagName("published")[0];
+        const vid = vEl ? vEl.textContent.trim() : "";
+        return vid ? { chan, vid, title: tEl ? tEl.textContent : "Untitled", pub: pEl ? pEl.textContent.slice(0, 10) : "", thumb: THUMB_BASE + vid + SL + "hqdefault.jpg" } : null;
+      }).filter(Boolean);
+    }
+  } catch (_) {}
+  return [];
+}
+
+async function loadAll() {
+  const note = document.getElementById("note");
+  note.textContent = items.length ? `Showing ${items.length} saved videos — updating...` : "Loading feeds...";
+  const found = (await Promise.all(channels.map(([n, id]) => fetchOne(n, id)))).flat();
+  found.sort((a, b) => b.pub.localeCompare(a.pub));
+  if (found.length) {
+    items = found;
+    try { localStorage.setItem("mytube_cache", JSON.stringify(found)); } catch (_) {}
+    note.textContent = `${found.length} videos ready.`;
+  } else {
+    note.textContent = items.length ? `Offline — showing ${items.length} saved videos.` : "No feeds returned right now — tap Refresh.";
+  }
+  renderGrid();
+}
+
+applyTheme();
+renderPills();
+if (items.length) renderGrid();
+loadAll();
+</script>
+</body>
+</html>
