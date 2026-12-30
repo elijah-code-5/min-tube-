@@ -1,0 +1,89 @@
+name: Deploy Pages
+
+on:
+  push:
+    branches: ["main"]
+  schedule:
+    - cron: "15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build feeds.json (RSS) and files.json (Cloud hub)
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, xml.etree.ElementTree as ET
+
+          SL, QM, EQ = chr(47), chr(63), chr(61)
+          yt_host = ".".join(["www", "youtube", "com"])
+          thumb_host = ".".join(["i", "ytimg", "com"])
+          w3_host = ".".join(["www", "w3", "org"])
+
+          feed_base = f"https:{SL}{SL}{yt_host}{SL}feeds{SL}videos.xml{QM}channel_id{EQ}"
+          thumb_base = f"https:{SL}{SL}{thumb_host}{SL}vi{SL}"
+          ns = {
+              "atom": f"http:{SL}{SL}{w3_host}{SL}2005{SL}Atom",
+              "yt": f"http:{SL}{SL}{yt_host}{SL}xml{SL}schemas{SL}2015",
+          }
+
+          channels = [
+              ("Techquickie", "UC0vBXGSyV14uvJ4hECDOl0Q"),
+              ("Linus Tech Tips", "UCXuqSBlHAE6Xw-yeJA0Tunw"),
+              ("TechLinked", "UCeeFfhMcJa1kjtfZAGskOCA"),
+              ("ShortCircuit", "UCdBK94H6oZT2Q7l0-b0xmMg"),
+          ]
+
+          items = []
+          for chan, cid in channels:
+              req = urllib.request.Request(feed_base + cid, headers={"User-Agent": "Mozilla/5.0"})
+              with urllib.request.urlopen(req, timeout=15) as r:
+                  root = ET.fromstring(r.read())
+              for e in root.findall("atom:entry", ns)[:12]:
+                  vid = e.findtext("yt:videoId", "", ns).strip()
+                  title = e.findtext("atom:title", "Untitled", ns)
+                  pub = e.findtext("atom:published", "", ns)[:10]
+                  if vid:
+                      items.append({
+                          "chan": chan,
+                          "vid": vid,
+                          "title": title,
+                          "pub": pub,
+                          "thumb": f"{thumb_base}{vid}{SL}hqdefault.jpg",
+                      })
+
+          items.sort(key=lambda x: x["pub"], reverse=True)
+          with open("feeds.json", "w", encoding="utf-8") as f:
+              json.dump(items, f, indent=2)
+          print(f"RSS items written: {len(items)}")
+
+          os.makedirs("files", exist_ok=True)
+          cloud_files = []
+          for name in sorted(os.listdir("files")):
+              fp = os.path.join("files", name)
+              if os.path.isfile(fp) and not name.startswith("."):
+                  cloud_files.append({
+                      "name": name,
+                      "path": f"./files/{name}",
+                      "size_kb": round(os.path.getsize(fp) / 1024, 1),
+                  })
+          with open("files.json", "w", encoding="utf-8") as f:
+              json.dump(cloud_files, f, indent=2)
+          print(f"Cloud files indexed: {len(cloud_files)}")
+          PY
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: "."
+      - id: deployment
+        uses: actions/deploy-pages@v4
